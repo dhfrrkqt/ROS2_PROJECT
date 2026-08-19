@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+  <meta charset="UTF-8">
+  <title>로봇 대시보드</title>
+  <style>
+    body { font-family: sans-serif; background: #1e1e1e; color: #eee; padding: 40px; }
+    .card { background: #2a2a2a; border-radius: 12px; padding: 24px; max-width: 400px; }
+    .label { color: #888; font-size: 13px; }
+    .value { font-size: 28px; font-weight: bold; margin-bottom: 16px; }
+    #status { padding: 4px 10px; border-radius: 6px; font-size: 14px; display: inline-block; }
+    #batteryChart { margin-top: 8px; margin-bottom: 16px; } 
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script> <!-- cdn : 파일을 직접 다운로드나 설치하지 않고, 인터넷 서버에 올라가 있는 파일을 그 주소에서 바로 불러와 쓰는 방식 -->
+</head>
+
+<body>
+  <div class="card">
+    <div class="label">배터리</div>
+    <div class="value" id="battery">--%</div>
+    <canvas id="batteryChart" width="352" height="120"></canvas> <!-- canvas : div처럼 박스를 만드는 게 아니라, JS로 선/점/도형을 픽셀 단위로 직접 그릴 수 있는 도화지 태그. Chart.js가 이 위에 그래프를 그림 -->
+
+    <div class="label">상태</div>
+    <div class="value"><span id="status">--</span></div>
+
+    <div class="label">위치</div>
+    <div class="value" id="position">x: --, y: --</div>
+    <div class="label">최근 갱신</div>
+    <div id="timestamp" style="font-size: 13px; color: #888;">--</div>
+  </div>
+
+<!----------------------------------------------------------------------------->
+  
+  <script>
+    // ============= 연결 및 이벤트 등록, 재연결 ================
+    let ws; // const 선언을 없애고 let으로 바꾼 이유 : const는 한 번 값을 대입하면 다시 재대입 불가, 연결이 끊길 때마다 ws에 재대입 하므로 재대입이 가능한 let으로 바꿈
+    function connect(){
+      ws = new WebSocket("ws://" + location.host + "/ws");
+
+      ws.onopen = () => { 
+        console.log("서버 연결됨");
+        document.getElementById("status").style.opacity = "1"; // opacity : 투명도(0 -> 1 : 완전 투명 -> 완전 불투명)
+      };
+
+      ws.onmessage = (event) => { // 새 데이터 값이 담긴 메시지를 받았을 때
+        const data = JSON.parse(event.data);
+        document.getElementById("battery").textContent = data.battery + "%";
+        document.getElementById("status").textContent = data.status;
+        document.getElementById("position").textContent =
+          `x: ${data.position.x}, y: ${data.position.y}`;
+        document.getElementById("timestamp").textContent = data.timestamp;
+
+        pushBatteryPoint(data.battery); // 새 배터리 값을 그래프에 추가
+       };
+      
+       ws.onclose = () => {
+        console.log("서버 연결 끊김");
+        setTimeout(connect, 3000); // setTimeout(콜백함수, 밀리초) : 밀리초(ms) 후에 콜백함수를 호출하라
+       }
+
+       ws.onerror = (err) => {
+        console.log("WebSocket 에러:", err);
+        ws.close(); // onclose로 넘겨서 재연결 로직 타게 함
+      };
+    }
+
+    connect(); //최초 연결 시도
+
+    // ===================== Chart.js 배터리 그래프 =====================
+    const MAX_POINTS = 60; // 한 그래프가 표시하는 포인트의 최대 개수
+
+    const batteryChart = new Chart(document.getElementById("batteryChart"), { // Chart : Chart.js 라이브러리가 제공하는 클래스
+      type: "line",
+      data: {
+        labels: [],       // x축: 표시는 안 하지만 Chart.js 구조상 필요
+        datasets: [{   // datasets는 그래프에 그려질 선들을 담는 배열이다. 배열의 요소 하나는 배터리선, 온도선과 같은 하나의 선이며 여기서는 배터리선 하나만 쓴다
+          data: [],        // y축: 배터리 % 값들
+          backgroundColor: "rgba(79, 209, 197, 0.15)", // a: alpha, 투명도. 0(완전 투명)~1(완전 불투명) 사이. 0.15는 거의 투명한 채우기색 — 선 아래를 살짝 옅게 칠하는 효과
+          borderColor: "#4fd1c5",  
+          borderWidth: 2,
+          pointRadius: 0,   // 점은 안 찍고 선만 표시
+          tension: 0.3,     // 선을 부드럽게
+          fill: true, // fill : 선 아래쪽(또는 축까지)을 backgroundColor로 채울지 여부
+        }],
+      },
+      options: { 
+        responsive: false,  // responsive : true면 canvas가 부모 요소 크기에 맞춰 자동으로 커지고 작아짐. 여기서는 width/heifht를 직접 고정했으니 false
+        animation: false,   // 매초 갱신되므로 애니메이션은 끔 (안 그러면 계속 흔들림)
+        scales: {
+          x: { display: false },              // 시간 라벨은 숨김 (그래프 흐름만 보면 충분)
+          y: { min: 0, max: 100, ticks: { color: "#888" } }, // min, max : y축이 표시할 값의 범위를 고정
+        },
+        plugins: { legend: { display: false } }, //plugins : 범례나 툴팁 등 Chart.js의 부가 기능 설정 옵션
+      },
+    });
+
+    function pushBatteryPoint(value) {
+      const data = batteryChart.data;  // 배터리 차트가 가지고 있는 데이터를 참조
+      data.labels.push("");                 // 라벨은 빈 문자열로 채움
+      data.datasets[0].data.push(value); //datasets[0].data : datasets 배열의 첫 선(배터리선)이 가지는 딕셔너리 안의 data키에 값(현재 배터리량) 추가
+      if (data.labels.length > MAX_POINTS) { //x축 label의 공백 개수가 60을 초과하면
+        data.labels.shift();                // 슬라이딩 윈도우: 오래된 값부터 제거
+        data.datasets[0].data.shift();      // 그에 해당하는 배터리 값도 제거
+      }
+      batteryChart.update();
+    }
+    // ===================================================================
+  </script>
+</body>
+</html>
